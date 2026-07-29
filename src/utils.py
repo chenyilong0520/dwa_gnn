@@ -210,6 +210,7 @@ def infer_num_nodes(attrib: Dict[str, str]) -> int:
 
 def parse_frame_to_node_features(
     frame: ET.Element,
+    no_target: bool = False,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Parse one frame into:
@@ -257,6 +258,11 @@ def parse_frame_to_node_features(
         pos_rel = pos_rel.astype(np.float32)
         vel_rel = vel_rel.astype(np.float32)
 
+    if no_target and V > 1:
+        pos_rel = pos_rel[:-1]
+        vel_rel = vel_rel[:-1]
+        V -= 1
+
     # Assemble node feature matrix
     x = np.zeros((V, 5), dtype=np.float32)
     x[:, 0:2] = pos_rel
@@ -265,7 +271,8 @@ def parse_frame_to_node_features(
     # is_robot feature (robot is always node 0, target point is the last node)
     x[:, 4] = 0.0
     x[0, 4] = 1.0
-    x[-1, 4] = -1.0
+    if not no_target and V > 1:
+        x[-1, 4] = -1.0
 
     return x, p_robot_global, v_robot_global
 

@@ -112,6 +112,7 @@ class OffsetPlotter:
         write_record: bool,
         record_path: str,
         stats_path: str,
+        normalize: bool,
         show_frame: Optional[int],
         idle_timeout: float,
         shutdown_grace_seconds: float,
@@ -133,6 +134,7 @@ class OffsetPlotter:
         self.write_record = write_record
         self.record_path = record_path
         self.stats_path = stats_path
+        self.normalize = normalize
         self.show_frame = show_frame
         self.idle_timeout = idle_timeout
         self.shutdown_grace_seconds = shutdown_grace_seconds
@@ -159,7 +161,10 @@ class OffsetPlotter:
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.model = load_model(model_path).to(self.device)
         self.model.eval()
-        self.node_feature_stats, self.label_stats = load_normalization_stats(self.stats_path)
+        self.node_feature_stats: Optional[Dict[str, Dict[str, float]]] = None
+        self.label_stats: Optional[Dict[str, Dict[str, float]]] = None
+        if self.normalize:
+            self.node_feature_stats, self.label_stats = load_normalization_stats(self.stats_path)
 
         self.fig = None
         self.ax = None
@@ -490,7 +495,10 @@ class OffsetPlotter:
 
         frame_array = self.build_live_graph_from_snapshot(sensor_state, valid_tracks)
         x_node = preprocess_frame_to_node_features(frame_array)
-        x_node = normalize_node_features_for_inference(x_node, self.node_feature_stats)
+        if self.normalize:
+            if self.node_feature_stats is None:
+                raise RuntimeError("Node feature normalization stats are required when normalization is enabled.")
+            x_node = normalize_node_features_for_inference(x_node, self.node_feature_stats)
         edge_index, edge_attr = build_bidirectional_star(x_node)
         return self.predict_offset(x_node, frame_array, edge_index, edge_attr)
 
@@ -502,7 +510,10 @@ class OffsetPlotter:
         )
         with torch.no_grad():
             y_hat_local = self.model(data.to(self.device)).cpu().numpy().reshape(-1)
-        y_hat_local = denormalize_label_prediction(y_hat_local, self.label_stats)
+        if self.normalize:
+            if self.label_stats is None:
+                raise RuntimeError("Label normalization stats are required when normalization is enabled.")
+            y_hat_local = denormalize_label_prediction(y_hat_local, self.label_stats)
         
         # Transform local offset to global
         robot_vx, robot_vy = frame_array[0, 2], frame_array[0, 3]
@@ -712,6 +723,8 @@ def main() -> None:
     ap.add_argument("--ped-topic", type=str, default="/motion_detector/visualization/detections/centroid/dynamic")
     ap.add_argument("--model-path", type=str, default="gnn_model.pt")
     ap.add_argument("--stats-path", type=str, default=os.path.join("data", "node_feature_stats.json"))
+    ap.add_argument("--normalize", dest="normalize", action="store_true", default=True, help="Use input normalization and output denormalization during inference.")
+    ap.add_argument("--no-normalize", dest="normalize", action="store_false", help="Disable input normalization and output denormalization during inference.")
     ap.add_argument("--save-path", type=str, default="offset_plot_ekf.png")
     ap.add_argument("--title", type=str, default="Offset Sensor Trajectory")
     ap.add_argument("--max-pedestrians", type=int, default=50)
@@ -751,6 +764,7 @@ def main() -> None:
         write_record=args.write_record,
         record_path=args.record_path,
         stats_path=args.stats_path,
+        normalize=args.normalize,
         show_frame=args.show_frame,
         idle_timeout=args.idle_timeout,
         shutdown_grace_seconds=args.shutdown_grace_seconds,

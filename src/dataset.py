@@ -369,6 +369,7 @@ def iter_kept_frame_data(
     d_thresh: float = 1.0,
     node_inclusion_radius: float = 4.0,
     strict_less: bool = True,
+    no_target: bool = False,
 ) -> Iterator[Tuple[ET.Element, int, int, float, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
     """
     Yield the filtered per-frame data needed for both stats collection and
@@ -392,7 +393,7 @@ def iter_kept_frame_data(
     Pg_all: List[np.ndarray] = []
     Vg_all: List[np.ndarray] = []
     for fr in frames:
-        x, p_robot_glb, v_robot_glb = parse_frame_to_node_features(fr)
+        x, p_robot_glb, v_robot_glb = parse_frame_to_node_features(fr, no_target=no_target)
         X_all.append(x)
         Pg_all.append(p_robot_glb)
         Vg_all.append(v_robot_glb)
@@ -429,6 +430,7 @@ def compute_node_feature_stats_from_xml_paths(
     d_thresh: float = 1.0,
     node_inclusion_radius: float = 4.0,
     strict_less: bool = True,
+    no_target: bool = False,
 ) -> Dict[str, Dict[str, float]]:
     """
     Compute node feature min/max directly from the filtered robot-frame node
@@ -443,6 +445,7 @@ def compute_node_feature_stats_from_xml_paths(
             d_thresh=d_thresh,
             node_inclusion_radius=node_inclusion_radius,
             strict_less=strict_less,
+            no_target=no_target,
         ):
             update_feature_stats_accumulator(feature_mins, feature_maxs, x_curr)
 
@@ -457,6 +460,7 @@ def compute_label_stats_from_xml_paths(
     node_inclusion_radius: float = 4.0,
     strict_less: bool = True,
     filter_angle: float = 45.0,
+    no_target: bool = False,
 ) -> Dict[str, Dict[str, float]]:
     """
     Compute label min/max directly from the filtered frames before any label
@@ -471,6 +475,7 @@ def compute_label_stats_from_xml_paths(
             d_thresh=d_thresh,
             node_inclusion_radius=node_inclusion_radius,
             strict_less=strict_less,
+            no_target=no_target,
         ):
             y = robot_cv_residual_label(
                 p_curr_global=p_curr_global,
@@ -502,6 +507,7 @@ def load_xml_graphs(
     label_stats: Optional[Dict[str, Dict[str, float]]] = None,
     normalize_nodes: bool = False,
     normalize_labels: bool = False,
+    no_target: bool = False,
 ) -> List[GraphSample]:
     """
     Load Unity XML and return graph samples with:
@@ -532,6 +538,7 @@ def load_xml_graphs(
         d_thresh=d_thresh,
         node_inclusion_radius=node_inclusion_radius,
         strict_less=strict_less,
+        no_target=no_target,
     ):
         x_curr = x_curr_raw
         if normalize_nodes:
@@ -597,6 +604,7 @@ if __name__ == "__main__":
     ap.add_argument("--no_write_augmented",dest="write_augmented",action="store_false",help="Disable writing mirrored datasets.",)
     ap.add_argument("--normalize_node_features", action="store_true", default=False, help="Run a first pass to compute node feature stats and save datasets with signed, max-abs normalized node and edge features.",)
     ap.add_argument("--normalize_labels", action="store_true", default=False, help="Run a first pass to compute 2D label stats and save datasets with signed, max-abs normalized labels.",)
+    ap.add_argument("--no-target", action="store_true", default=False, help="Drop the last XML node before building each graph sample.")
     args = ap.parse_args()
 
     def natural_key(s: str):
@@ -627,6 +635,7 @@ if __name__ == "__main__":
         d_thresh=args.d_thresh,
         node_inclusion_radius=args.node_inclusion_radius,
         strict_less=args.strict_less,
+        no_target=args.no_target,
     )
     raw_augmented_stats = mirror_y_feature_stats(raw_processed_stats)
     raw_processed_label_stats = compute_label_stats_from_xml_paths(
@@ -637,6 +646,7 @@ if __name__ == "__main__":
         node_inclusion_radius=args.node_inclusion_radius,
         strict_less=args.strict_less,
         filter_angle=args.filter_angle,
+        no_target=args.no_target,
     )
     raw_augmented_label_stats = mirror_y_label_stats(raw_processed_label_stats)
 
@@ -663,6 +673,7 @@ if __name__ == "__main__":
             label_stats=raw_processed_label_stats if args.normalize_labels else None,
             normalize_nodes=args.normalize_node_features,
             normalize_labels=args.normalize_labels,
+            no_target=args.no_target,
         )
 
         all_datasets[folder] = samples
