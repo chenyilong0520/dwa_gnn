@@ -7,6 +7,7 @@ import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 import numpy as np
 
 from utils import ConstantVelocityEKF
@@ -92,7 +93,11 @@ def compute_social_force_offset(
 
         direction_x = diff_x / dist
         direction_y = diff_y / dist
-        force_mag = math.exp(-dist / 0.5) * 1
+        raddi = 0.65
+        A = 0.25 # 0.25, 0.5, 1.0 # 0.1 for aei
+        B = 2.0 # 0.30, 0.5, 0.8 # 0.1 for aei
+        # force_mag = math.exp((raddi-dist) / B) * A # /0.5 * 1.0 # for aei
+        force_mag = math.exp((-dist)/ B) * A # /0.5 * 1.0 # for 4dsg
         total_fx += force_mag * direction_x
         total_fy += force_mag * direction_y
 
@@ -121,9 +126,9 @@ def filter_offset_positions(
         raise ValueError("frames and offset_positions must have the same length.")
 
     ekf = ConstantVelocityEKF(
-        process_noise_position=3,
-        process_noise_velocity=1.0, 
-        measurement_noise=0.002)
+        process_noise_position=3, #3
+        process_noise_velocity=0.5, #1.0
+        measurement_noise=0.008) #0.002
     
     filtered_positions: List[Tuple[float, float]] = []
     prev_timestamp: Optional[float] = None
@@ -186,15 +191,16 @@ def draw_on_axis(
     title: str,
 ) -> None:
     ax.clear()
+    pedestrian_legend_handles: List[Line2D] = []
 
     if sensor_positions:
         sensor_pos_array = np.array([(x, y) for x, y, _ in sensor_positions], dtype=np.float32)
-        ax.plot(sensor_pos_array[:, 0], sensor_pos_array[:, 1], color="black", linewidth=2.0, label="sensor trajectory")
+        ax.plot(sensor_pos_array[:, 0], sensor_pos_array[:, 1], color="black", linewidth=2.0, label="Robot origin")
         ax.scatter(sensor_pos_array[-1, 0], sensor_pos_array[-1, 1], c="black", s=100, marker="o")
 
     if offset_positions:
         offset_array = np.array(offset_positions, dtype=np.float32)
-        ax.plot(offset_array[:, 0], offset_array[:, 1], color="tab:red", linewidth=2.0, linestyle="--", label="predicted offset trajectory")
+        ax.plot(offset_array[:, 0], offset_array[:, 1], color="tab:red", linewidth=2.0, linestyle="--", label="GNN prediction")
         ax.scatter(offset_array[-1, 0], offset_array[-1, 1], c="tab:red", s=100, marker="x")
 
     if social_force_positions:
@@ -213,6 +219,18 @@ def draw_on_axis(
         color = track["color"]
         filtered_states = track["filtered_states"]
         segments = build_segments(filtered_states)
+
+        if filtered_states:
+            pedestrian_legend_handles.append(
+                Line2D(
+                    [0],
+                    [0],
+                    color=color,
+                    alpha=0.6,
+                    linewidth=1.5,
+                    label=f"ped {track_id}",
+                )
+            )
 
         for prev_x, prev_y, curr_x, curr_y, speed in segments:
             dx = curr_x - prev_x
@@ -258,7 +276,8 @@ def draw_on_axis(
     ax.set_xlabel("x [m]")
     ax.set_ylabel("y [m]")
     ax.set_title(title)
-    ax.legend(loc="upper right")
+    handles, labels = ax.get_legend_handles_labels()
+    ax.legend(handles + pedestrian_legend_handles, labels + [h.get_label() for h in pedestrian_legend_handles], loc="upper right", fontsize=14)
 
 
 def main() -> None:
@@ -266,7 +285,7 @@ def main() -> None:
     ap.add_argument("--record-path", type=str, default="record.json")
     ap.add_argument("--start-frame", type=int, default=0)
     ap.add_argument("--end-frame", type=int, default=None)
-    ap.add_argument("--title", type=str, default="Recorded Sensor / Offset / Pedestrian Trajectories")
+    ap.add_argument("--title", type=str, default="Robot origin, GNN prediction, and pedestrian trajectories")
     ap.add_argument("--save-path", type=str, default="visualize_record.png")
     ap.add_argument("--ekf", type=parse_bool_arg, nargs="?", const=True, default=True)
     ap.add_argument("--no-ekf", dest="ekf", action="store_false")

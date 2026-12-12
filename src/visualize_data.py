@@ -20,6 +20,7 @@ import xml.etree.ElementTree as ET
 from typing import List, Optional
 
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 import numpy as np
 
 
@@ -176,7 +177,7 @@ def plot_global_trajectory(
         linewidth = 0.1,
         linestyle="-",
         color="black",
-        label="robot actual",
+        label="robot origin",
     )
 
     #print(pedestrian_positions.shape)
@@ -204,6 +205,14 @@ def plot_global_trajectory(
         color="tab:grey",
         label="CV prediction",
     )
+    cv_residual_legend = Line2D(
+        [0],
+        [0],
+        color="tab:grey",
+        alpha=0.7,
+        linewidth=1.2,
+        label="CV residual",
+    )
 
     for pred, residual, t in zip(cv_pred_positions, cv_residuals, kept_indices):
         actual = robot_positions[t]
@@ -217,21 +226,23 @@ def plot_global_trajectory(
             arrowprops=dict(arrowstyle="->", color="tab:grey", alpha=0.7, linewidth=1.2),
         )
 
-    ax.scatter(
-        robot_positions[kept_indices, 0],
-        robot_positions[kept_indices, 1],
-        marker="o",
-        color="tab:red",
-        linewidth = 0.1,
-        label="kept robot frames",
-    )
+    # ax.scatter(
+    #     robot_positions[kept_indices, 0],
+    #     robot_positions[kept_indices, 1],
+    #     marker="o",
+    #     color="tab:red",
+    #     linewidth = 0.1,
+    #     label="kept robot frames",
+    # )
 
-    ax.set_title(f"Trajectory visualization for {os.path.basename(xml_path)}")
-    ax.set_xlabel("x (global)")
-    ax.set_ylabel("y (global)")
+    #ax.set_title(f"Trajectory visualization for {os.path.basename(xml_path)}")
+    ax.set_title(f"Origin path, CV prediction, and residuals")
+    ax.set_xlabel("x (m)")
+    ax.set_ylabel("y (m)")
     ax.axis("equal")
     ax.grid(True, linestyle="--", alpha=0.4)
-    ax.legend(loc="best")
+    handles, labels = ax.get_legend_handles_labels()
+    ax.legend(handles + [cv_residual_legend], labels + ["CV residual"], loc="best", fontsize=14)
     plt.tight_layout()
     plt.savefig(save_path)
     print(f"Saved trajectory visualization to {save_path}")
@@ -260,12 +271,7 @@ def main() -> None:
     parser.add_argument("--d_thresh", type=float, default=2.5, help="Distance threshold to keep a frame.")
     parser.add_argument("--strict-less",action="store_true",default=True,help="Keep only frames with d_min < d_thresh.",)
     parser.add_argument("--non-strict-less",dest="strict_less",action="store_false",help="Keep frames with d_min <= d_thresh.",)
-    parser.add_argument(
-        "--offset_angle",
-        type=float,
-        default=45.0,
-        help="Hide residual arrows whose angle to the current robot velocity is within this many degrees of 0 or 180.",
-    )
+    parser.add_argument("--offset_angle",type=float,default=45.0,help="Hide residual arrows whose angle to the current robot velocity is within this many degrees of 0 or 180.",)
     parser.add_argument("--save-path",type=str,default="visualize_data.png",help="Output plot file path.",)
     args = parser.parse_args()
 

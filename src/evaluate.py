@@ -70,9 +70,9 @@ def filter_offset_path(path: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
         return []
 
     ekf = ConstantVelocityEKF(
-        process_noise_position=3,
-        process_noise_velocity=1.0, 
-        measurement_noise=0.002)
+        process_noise_position=3, # 3
+        process_noise_velocity=0.5, # 1.0
+        measurement_noise=0.008) # 0.002
     
     filtered_path: List[Dict[str, Any]] = []
     prev_timestamp: Optional[float] = None
@@ -110,26 +110,36 @@ def compute_social_force_offset(position: Vec2, pedestrians: Sequence[Dict[str, 
 
         direction_x = diff_x / dist
         direction_y = diff_y / dist
-        force_mag = math.exp(-dist / 0.5) * 1.0
+        raddi = 0.65
+        A = 0.5 # 0.25, 0.5, 1.0 # 0.1 for aei
+        B = 1.0 # 0.30, 0.5, 0.8 # 0.1 for aei
+        # force_mag = math.exp((raddi-dist) / B) * A # /0.5 * 1.0 # for aei
+        force_mag = math.exp((-dist)/ B) * A # /0.5 * 1.0 # for 4dsg
         total_fx += force_mag * direction_x
         total_fy += force_mag * direction_y
 
     return (total_fx, total_fy)
 
 
-def extract_social_force_offset_path(frames: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def extract_social_force_offset_path(
+    frames: Sequence[Dict[str, Any]], min_prediction_speed_sfm: float
+) -> List[Dict[str, Any]]:
     path = []
     for frame in frames:
         sensor_state = frame["sensor_filtered_state"]
         sensor_pos = (float(sensor_state[0]), float(sensor_state[1]))
+        sensor_velocity = (float(sensor_state[2]), float(sensor_state[3]))
         pedestrians = frame.get("pedestrian_tracks", [])
-        offset = compute_social_force_offset(sensor_pos, pedestrians)
+        if math.hypot(*sensor_velocity) < min_prediction_speed_sfm:
+            offset = (0.0, 0.0)
+        else:
+            offset = compute_social_force_offset(sensor_pos, pedestrians)
         path.append(
             {
                 "frame_index": int(frame["frame_index"]),
                 "timestamp": float(frame["timestamp"]),
                 "position": (sensor_pos[0] + offset[0], sensor_pos[1] + offset[1]),
-                "velocity": (float(sensor_state[2]), float(sensor_state[3])),
+                "velocity": sensor_velocity,
                 "pedestrians": pedestrians,
             }
         )
@@ -350,6 +360,7 @@ def main() -> None:
     ap.add_argument("--output-path", type=str, default="evaluation.txt")
     ap.add_argument("--collision-radius", type=float, default=1.0)
     ap.add_argument("--max-sensor-distance", dest="max_sensor_distance", type=float, default=50.0)
+    ap.add_argument("--min-prediction-speed-sfm", type=float, default=0.5)
     ap.add_argument("--ekf", type=parse_bool_arg, nargs="?", const=True, default=True)
     ap.add_argument("--no-ekf", dest="ekf", action="store_false")
     args = ap.parse_args()
@@ -359,7 +370,9 @@ def main() -> None:
     offset_path = extract_offset_path(frames)
     if args.ekf:
         offset_path = filter_offset_path(offset_path)
-    social_force_offset_path = extract_social_force_offset_path(frames)
+    social_force_offset_path = extract_social_force_offset_path(
+        frames, args.min_prediction_speed_sfm
+    )
 
     original_metrics = evaluate_path(original_path, args.collision_radius, args.max_sensor_distance)
     offset_metrics = evaluate_path(offset_path, args.collision_radius, args.max_sensor_distance)

@@ -436,10 +436,10 @@ def compute_edge_attr(x: np.ndarray, edge_index: np.ndarray) -> np.ndarray:
 class ConstantVelocityEKF:
     def __init__(
         self,
-        process_noise_position: float = 0.5,
-        process_noise_velocity: float = 1.0,
-        measurement_noise: float = 0.15,
-        initial_covariance: float = 10.0,
+        process_noise_position: float = 0.5, # 0.5
+        process_noise_velocity: float = 1.0, # 1.0
+        measurement_noise: float = 0.15, # 0.15
+        initial_covariance: float = 10.0, # 10
     ) -> None:
         self.process_noise_position = process_noise_position
         self.process_noise_velocity = process_noise_velocity

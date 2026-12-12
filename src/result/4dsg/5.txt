@@ -1,0 +1,22 @@
+record_path: record.json
+frame_count: 2887
+collision_radius: 1.000000
+max_sensor_distance: 50.000000
+
+[original_path]
+path_length: 91.745186
+path_irregularity: 9.584209
+closest_pedestrian_distance: 2.785237, ± 1.311002
+minimum_time_to_collision: 5.623847, ± 27.376326, (558)
+
+[offset_path]
+path_length: 95.110803
+path_irregularity: 4.567430
+closest_pedestrian_distance: 2.780145, ± 1.315650
+minimum_time_to_collision: 5.456500, ± 26.948135, (577)
+
+[social_force_offset_path]
+path_length: 94.503178
+path_irregularity: 10.782687
+closest_pedestrian_distance: 2.802356, ± 1.298946
+minimum_time_to_collision: 6.088578, ± 28.420659, (516)
