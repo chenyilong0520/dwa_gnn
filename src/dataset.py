@@ -5,7 +5,7 @@ What you get per kept frame t:
   - x:         [V, 5]  node features  = [x_rel, y_rel, vx_rel, vy_rel, is_robot]
   - edge_index:[2, E]  bidirectional star robot<->pedestrians (robot is node 0)
   - edge_attr: [E, 7]  edge features  = [dx, dy, dvx, dvy, d, sin(theta), cos(theta)]
-  - y:         [2]     robot-level CV residual label (offset)
+  - y:         [2]     robot-level CV, CA, or CATR residual label (offset)
 
 IMPORTANT (per your requirement):
   - Positions x_i,y_i are already in robot frame (use directly).
@@ -13,8 +13,8 @@ IMPORTANT (per your requirement):
       * For node features: convert to robot-frame RELATIVE velocity:
             v_rel_i = v_global_i - v_global_robot
         so robot node has vx_rel_0=0, vy_rel_0=0.
-      * For CV residual label: use GLOBAL robot velocity (vx_0, vy_0 from XML):
-            y_t = p_t - (p_{t-k} + v_global_robot_{t-k} * k*dt)
+      * For residual labels: predict from GLOBAL robot state at t-k, then express
+        the prediction residual in that state's local velocity frame.
 
 Filtering:
   - Keep only frames where nearest pedestrian distance < d_thresh (default 1.0m)
@@ -72,6 +72,101 @@ def should_keep_robot_cv_residual(
     angle_deg = float(np.degrees(np.arccos(cos_theta)))
 
     return filter_angle_deg <= angle_deg <= (180.0 - filter_angle_deg)
+
+
+RESIDUAL_MODELS = ("cv", "ca", "catr")
+
+
+def _validate_residual_model(residual_model: str) -> None:
+    if residual_model not in RESIDUAL_MODELS:
+        raise ValueError(f"Unsupported residual model: {residual_model}")
+
+
+def should_keep_residual_sample(
+    residual_model: str,
+    velocity: np.ndarray,
+    previous_velocity: Optional[np.ndarray],
+    dt: float,
+    max_acceleration: float,
+) -> bool:
+    _validate_residual_model(residual_model)
+    if max_acceleration < 0.0:
+        raise ValueError("max_acceleration must be non-negative")
+    if residual_model == "cv":
+        return True
+    if previous_velocity is None:
+        return False
+
+    acceleration = (velocity - previous_velocity) / dt
+    return float(np.linalg.norm(acceleration)) <= max_acceleration
+
+
+def _residual_to_local(residual_global: np.ndarray, reference_velocity: np.ndarray) -> np.ndarray:
+    speed = float(np.linalg.norm(reference_velocity))
+    if speed <= 1e-6:
+        return residual_global.astype(np.float32)
+
+    heading = float(np.arctan2(reference_velocity[1], reference_velocity[0]))
+    cos_heading = np.cos(heading)
+    sin_heading = np.sin(heading)
+    rotation = np.array([[cos_heading, sin_heading], [-sin_heading, cos_heading]])
+    return (rotation @ residual_global).astype(np.float32)
+
+
+def robot_residual_label(
+    p_curr_global: np.ndarray,
+    p_prev_global: np.ndarray,
+    v_prev_global: np.ndarray,
+    v_before_prev_global: Optional[np.ndarray],
+    dt: float,
+    k: int,
+    residual_model: str,
+) -> np.ndarray:
+    _validate_residual_model(residual_model)
+    if residual_model == "cv":
+        return robot_cv_residual_label(p_curr_global, p_prev_global, v_prev_global, dt, k)
+    if v_before_prev_global is None:
+        raise ValueError(f"{residual_model} residual requires one velocity sample before the prediction start.")
+
+    horizon = k * dt
+    acceleration = (v_prev_global - v_before_prev_global) / dt
+    if residual_model == "ca":
+        p_pred = p_prev_global + v_prev_global * horizon + 0.5 * acceleration * horizon**2
+    elif residual_model == "catr":
+        speed = float(np.linalg.norm(v_prev_global))
+        prior_speed = float(np.linalg.norm(v_before_prev_global))
+        if speed <= 1e-6:
+            heading = float(np.arctan2(v_before_prev_global[1], v_before_prev_global[0]))
+            turn_rate = 0.0
+        else:
+            heading = float(np.arctan2(v_prev_global[1], v_prev_global[0]))
+            if prior_speed <= 1e-6:
+                turn_rate = 0.0
+            else:
+                prior_heading = float(np.arctan2(v_before_prev_global[1], v_before_prev_global[0]))
+                turn_rate = float(np.arctan2(np.sin(heading - prior_heading), np.cos(heading - prior_heading)) / dt)
+
+        longitudinal_acceleration = (speed - prior_speed) / dt
+        if abs(turn_rate) <= 1e-6:
+            distance = speed * horizon + 0.5 * longitudinal_acceleration * horizon**2
+            p_pred = p_prev_global + distance * np.array([np.cos(heading), np.sin(heading)])
+        else:
+            final_heading = heading + turn_rate * horizon
+            dx = (speed / turn_rate) * (np.sin(final_heading) - np.sin(heading))
+            dx += longitudinal_acceleration * (
+                horizon * np.sin(final_heading) / turn_rate
+                + (np.cos(final_heading) - np.cos(heading)) / turn_rate**2
+            )
+            dy = (speed / turn_rate) * (np.cos(heading) - np.cos(final_heading))
+            dy += longitudinal_acceleration * (
+                -horizon * np.cos(final_heading) / turn_rate
+                + (np.sin(final_heading) - np.sin(heading)) / turn_rate**2
+            )
+            p_pred = p_prev_global + np.array([dx, dy])
+    else:
+        raise ValueError(f"Unsupported residual model: {residual_model}")
+
+    return _residual_to_local(p_curr_global - p_pred, v_prev_global)
 
 
 def augment_samples_flip_y(samples: List[GraphSample]) -> List[GraphSample]:
@@ -370,7 +465,7 @@ def iter_kept_frame_data(
     node_inclusion_radius: float = 4.0,
     strict_less: bool = True,
     no_target: bool = False,
-) -> Iterator[Tuple[ET.Element, int, int, float, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+) -> Iterator[Tuple[ET.Element, int, int, float, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray, Optional[np.ndarray]]]:
     """
     Yield the filtered per-frame data needed for both stats collection and
     final graph construction.
@@ -403,6 +498,7 @@ def iter_kept_frame_data(
         p_curr_global = Pg_all[t]
         p_prev_global = Pg_all[t - k]
         v_prev_global = Vg_all[t - k]
+        v_before_prev_global = Vg_all[t - k - 1] if t > k else None
 
         dmin = nearest_ped_distance(x_curr)
         keep = (dmin < d_thresh) if strict_less else (dmin <= d_thresh)
@@ -420,6 +516,7 @@ def iter_kept_frame_data(
             p_curr_global,
             p_prev_global,
             v_prev_global,
+            v_before_prev_global,
         )
 
 
@@ -431,6 +528,8 @@ def compute_node_feature_stats_from_xml_paths(
     node_inclusion_radius: float = 4.0,
     strict_less: bool = True,
     no_target: bool = False,
+    residual_model: str = "cv",
+    max_acceleration: float = 5.0,
 ) -> Dict[str, Dict[str, float]]:
     """
     Compute node feature min/max directly from the filtered robot-frame node
@@ -438,7 +537,7 @@ def compute_node_feature_stats_from_xml_paths(
     """
     feature_mins, feature_maxs = init_feature_stats_accumulator()
     for xml_path in xml_paths:
-        for _, _, _, _, _, x_curr, _, _, _ in iter_kept_frame_data(
+        for _, _, _, dt, _, x_curr, _, _, v_prev_global, v_before_prev_global in iter_kept_frame_data(
             xml_path=xml_path,
             frame_rate=frame_rate,
             k_horizon_frames=k_horizon_frames,
@@ -447,6 +546,14 @@ def compute_node_feature_stats_from_xml_paths(
             strict_less=strict_less,
             no_target=no_target,
         ):
+            if not should_keep_residual_sample(
+                residual_model,
+                v_prev_global,
+                v_before_prev_global,
+                dt,
+                max_acceleration,
+            ):
+                continue
             update_feature_stats_accumulator(feature_mins, feature_maxs, x_curr)
 
     return feature_stats_from_accumulator(feature_mins, feature_maxs)
@@ -461,6 +568,8 @@ def compute_label_stats_from_xml_paths(
     strict_less: bool = True,
     filter_angle: float = 45.0,
     no_target: bool = False,
+    residual_model: str = "cv",
+    max_acceleration: float = 5.0,
 ) -> Dict[str, Dict[str, float]]:
     """
     Compute label min/max directly from the filtered frames before any label
@@ -468,7 +577,7 @@ def compute_label_stats_from_xml_paths(
     """
     label_mins, label_maxs = init_label_stats_accumulator()
     for xml_path in xml_paths:
-        for _, _, k, dt, _, _, p_curr_global, p_prev_global, v_prev_global in iter_kept_frame_data(
+        for _, _, k, dt, _, _, p_curr_global, p_prev_global, v_prev_global, v_before_prev_global in iter_kept_frame_data(
             xml_path=xml_path,
             frame_rate=frame_rate,
             k_horizon_frames=k_horizon_frames,
@@ -477,12 +586,22 @@ def compute_label_stats_from_xml_paths(
             strict_less=strict_less,
             no_target=no_target,
         ):
-            y = robot_cv_residual_label(
+            if not should_keep_residual_sample(
+                residual_model,
+                v_prev_global,
+                v_before_prev_global,
+                dt,
+                max_acceleration,
+            ):
+                continue
+            y = robot_residual_label(
                 p_curr_global=p_curr_global,
                 p_prev_global=p_prev_global,
                 v_prev_global=v_prev_global,
+                v_before_prev_global=v_before_prev_global,
                 dt=dt,
                 k=k,
+                residual_model=residual_model,
             )
             if not should_keep_robot_cv_residual(y, filter_angle):
                 continue
@@ -508,6 +627,8 @@ def load_xml_graphs(
     normalize_nodes: bool = False,
     normalize_labels: bool = False,
     no_target: bool = False,
+    residual_model: str = "cv",
+    max_acceleration: float = 5.0,
 ) -> List[GraphSample]:
     """
     Load Unity XML and return graph samples with:
@@ -515,11 +636,13 @@ def load_xml_graphs(
       - optional signed normalization on node features before edge construction
       - optional signed normalization on the 2D label
       - edge features computed from the node features actually fed to the model
-      - robot CV residual label using GLOBAL robot position and velocity
+      - robot CV, CA, or CATR residual label using GLOBAL robot state
       - filter frames by nearest pedestrian distance threshold
       - keep only non-robot nodes within node_inclusion_radius
 
-    Skips first k frames (cannot label). When normalization is enabled, stats
+    CV skips the first k frames; CA and CATR also skip the next frame because
+    they need one earlier velocity to estimate acceleration and turn rate. When
+    normalization is enabled, stats
     must come from a separate first pass over the same robot-frame features.
     Each continuous feature is scaled by max(abs(min), abs(max)) so its sign
     is preserved. The discrete is_robot channel is never normalized.
@@ -531,7 +654,7 @@ def load_xml_graphs(
 
     samples: List[GraphSample] = []
 
-    for frame, t, k, dt, dmin, x_curr_raw, p_curr_global, p_prev_global, v_prev_global in iter_kept_frame_data(
+    for frame, t, k, dt, dmin, x_curr_raw, p_curr_global, p_prev_global, v_prev_global, v_before_prev_global in iter_kept_frame_data(
         xml_path=xml_path,
         frame_rate=frame_rate,
         k_horizon_frames=k_horizon_frames,
@@ -548,12 +671,22 @@ def load_xml_graphs(
             )
 
         edge_index, edge_attr = build_bidirectional_star(x_curr)
-        y = robot_cv_residual_label(
+        if not should_keep_residual_sample(
+            residual_model,
+            v_prev_global,
+            v_before_prev_global,
+            dt,
+            max_acceleration,
+        ):
+            continue
+        y = robot_residual_label(
             p_curr_global=p_curr_global,
             p_prev_global=p_prev_global,
             v_prev_global=v_prev_global,
+            v_before_prev_global=v_before_prev_global,
             dt=dt,
             k=k,
+            residual_model=residual_model,
         )
         if not should_keep_robot_cv_residual(y, filter_angle):
             continue
@@ -576,6 +709,8 @@ def load_xml_graphs(
                     "k": k,
                     "dt": dt,
                     "dmin": dmin,
+                    "residual_model": residual_model,
+                    "max_acceleration": max_acceleration,
                 },
             )
         )
@@ -600,6 +735,8 @@ if __name__ == "__main__":
     ap.add_argument("--strict_less", action="store_true", default=True)
     ap.add_argument("--non_strict_less", dest="strict_less", action="store_false")
     ap.add_argument("--filter_angle",type=float,default=45.0,help="Hide residual labels whose angle to the robot x-axis [1, 0] is within this many degrees of 0 or 180 in robot frame.",)
+    ap.add_argument("--residual-model", choices=RESIDUAL_MODELS, default="cv", help="Motion model used to generate residual labels.")
+    ap.add_argument("--max-acceleration", type=float, default=5.0, help="Maximum CA/CATR acceleration (m/s^2) allowed when generating labels.")
     ap.add_argument("--write_augmented", action="store_true", default=True, help="Also write y-axis mirrored datasets into augmented_out_dir.",)
     ap.add_argument("--no_write_augmented",dest="write_augmented",action="store_false",help="Disable writing mirrored datasets.",)
     ap.add_argument("--normalize_node_features", action="store_true", default=False, help="Run a first pass to compute node feature stats and save datasets with signed, max-abs normalized node and edge features.",)
@@ -636,6 +773,8 @@ if __name__ == "__main__":
         node_inclusion_radius=args.node_inclusion_radius,
         strict_less=args.strict_less,
         no_target=args.no_target,
+        residual_model=args.residual_model,
+        max_acceleration=args.max_acceleration,
     )
     raw_augmented_stats = mirror_y_feature_stats(raw_processed_stats)
     raw_processed_label_stats = compute_label_stats_from_xml_paths(
@@ -647,6 +786,8 @@ if __name__ == "__main__":
         strict_less=args.strict_less,
         filter_angle=args.filter_angle,
         no_target=args.no_target,
+        residual_model=args.residual_model,
+        max_acceleration=args.max_acceleration,
     )
     raw_augmented_label_stats = mirror_y_label_stats(raw_processed_label_stats)
 
@@ -674,6 +815,8 @@ if __name__ == "__main__":
             normalize_nodes=args.normalize_node_features,
             normalize_labels=args.normalize_labels,
             no_target=args.no_target,
+            residual_model=args.residual_model,
+            max_acceleration=args.max_acceleration,
         )
 
         all_datasets[folder] = samples

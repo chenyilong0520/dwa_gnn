@@ -1,22 +1,22 @@
-record_path: record.json
-frame_count: 2756
-collision_radius: 1.000000
+record_path: result/rebuttal/test/hg_2.json
+frame_count: 519
+collision_radius: 1.200000
 max_sensor_distance: 50.000000
 
 [original_path]
-path_length: 87.210716
-path_irregularity: 9.191050
-closest_pedestrian_distance: 2.313938, ± 1.185911
-minimum_time_to_collision: 3.307502, ± 11.068589, (786)
+path_length: 34.609738
+path_irregularity: 0.477518
+closest_pedestrian_distance: 2.049298, ± 0.382302
+minimum_time_to_collision: 5.255515, ± 10.273909, (19)
 
 [offset_path]
-path_length: 91.412753
-path_irregularity: 4.848733
-closest_pedestrian_distance: 2.309468, ± 1.188654
-minimum_time_to_collision: 3.326333, ± 11.031651, (778)
+path_length: 35.369246
+path_irregularity: 0.798455
+closest_pedestrian_distance: 2.063594, ± 0.360626
+minimum_time_to_collision: 6.443202, ± 11.810292, (16)
 
 [social_force_offset_path]
-path_length: 93.078010
-path_irregularity: 11.401139
-closest_pedestrian_distance: 2.335102, ± 1.174408
-minimum_time_to_collision: 3.408248, ± 11.184916, (771)
+path_length: 36.401873
+path_irregularity: 2.064862
+closest_pedestrian_distance: 2.087918, ± 0.376368
+minimum_time_to_collision: 7.331039, ± 13.163461, (16)

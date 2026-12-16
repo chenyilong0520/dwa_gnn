@@ -108,6 +108,7 @@ class OffsetPlotter:
         max_sensor_distance: float,
         min_track_states: int,
         min_prediction_speed: float,
+        no_speed: bool,
         visualize: bool,
         write_record: bool,
         record_path: str,
@@ -130,6 +131,7 @@ class OffsetPlotter:
         self.max_sensor_distance = max_sensor_distance
         self.min_track_states = min_track_states
         self.min_prediction_speed = min_prediction_speed
+        self.no_speed = no_speed
         self.visualize = visualize
         self.write_record = write_record
         self.record_path = record_path
@@ -495,6 +497,9 @@ class OffsetPlotter:
 
         frame_array = self.build_live_graph_from_snapshot(sensor_state, valid_tracks)
         x_node = preprocess_frame_to_node_features(frame_array)
+        if self.no_speed:
+            # Preserve tracked velocities in frame_array for recording and output rotation.
+            x_node[:, 2:4] = 0.0
         if self.normalize:
             if self.node_feature_stats is None:
                 raise RuntimeError("Node feature normalization stats are required when normalization is enabled.")
@@ -736,6 +741,7 @@ def main() -> None:
     ap.add_argument("--max-sensor-distance", type=float, default=50, help="Keep only detections within this maximum distance from the sensor.")
     ap.add_argument("--min-track-states", type=int, default=2, help="Minimum number of filtered states required before a pedestrian track is considered valid.")
     ap.add_argument("--min-prediction-speed", type=float, default=0.5, help="Suppress predicted offset when robot linear speed is below this threshold.")
+    ap.add_argument("--no-speed", action="store_true", help="Zero velocity features in the graph passed to the network while preserving tracked and recorded velocities.")
     ap.add_argument("--visualize", action="store_true", help="Show the trajectory plot in real time.")
     ap.add_argument("--write-record", action="store_true", default=True, help="Write per-frame filtered robot/pedestrian snapshots to a JSON record file.")
     ap.add_argument("--record-path", type=str, default="record.json", help="Path to the JSON record file.")
@@ -760,6 +766,7 @@ def main() -> None:
         max_sensor_distance=args.max_sensor_distance,
         min_track_states=args.min_track_states,
         min_prediction_speed=args.min_prediction_speed,
+        no_speed=args.no_speed,
         visualize=args.visualize,
         write_record=args.write_record,
         record_path=args.record_path,

@@ -94,8 +94,8 @@ def compute_social_force_offset(
         direction_x = diff_x / dist
         direction_y = diff_y / dist
         raddi = 0.65
-        A = 0.25 # 0.25, 0.5, 1.0 # 0.1 for aei
-        B = 2.0 # 0.30, 0.5, 0.8 # 0.1 for aei
+        A = 0.5 # 0.25, 0.5, 1.0 # 0.1 for aei
+        B = 1.0 # 0.30, 0.5, 0.8 # 0.1 for aei
         # force_mag = math.exp((raddi-dist) / B) * A # /0.5 * 1.0 # for aei
         force_mag = math.exp((-dist)/ B) * A # /0.5 * 1.0 # for 4dsg
         total_fx += force_mag * direction_x
@@ -127,8 +127,8 @@ def filter_offset_positions(
 
     ekf = ConstantVelocityEKF(
         process_noise_position=3, #3
-        process_noise_velocity=0.5, #1.0
-        measurement_noise=0.008) #0.002
+        process_noise_velocity=1.0, #1.0
+        measurement_noise=0.002) #0.002
     
     filtered_positions: List[Tuple[float, float]] = []
     prev_timestamp: Optional[float] = None
