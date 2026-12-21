@@ -5,7 +5,7 @@ What you get per kept frame t:
   - x:         [V, 5]  node features  = [x_rel, y_rel, vx_rel, vy_rel, is_robot]
   - edge_index:[2, E]  bidirectional star robot<->pedestrians (robot is node 0)
   - edge_attr: [E, 7]  edge features  = [dx, dy, dvx, dvy, d, sin(theta), cos(theta)]
-  - y:         [2]     robot-level CV, CA, or CATR residual label (offset)
+  - y:         [2]     robot-level CV, CA, CATR, or CTRV residual label (offset)
 
 IMPORTANT (per your requirement):
   - Positions x_i,y_i are already in robot frame (use directly).
@@ -74,7 +74,7 @@ def should_keep_robot_cv_residual(
     return filter_angle_deg <= angle_deg <= (180.0 - filter_angle_deg)
 
 
-RESIDUAL_MODELS = ("cv", "ca", "catr")
+RESIDUAL_MODELS = ("cv", "ca", "catr", "ctrv")
 
 
 def _validate_residual_model(residual_model: str) -> None:
@@ -88,6 +88,7 @@ def should_keep_residual_sample(
     previous_velocity: Optional[np.ndarray],
     dt: float,
     max_acceleration: float,
+    acceleration_dt: Optional[float] = None,
 ) -> bool:
     _validate_residual_model(residual_model)
     if max_acceleration < 0.0:
@@ -97,7 +98,10 @@ def should_keep_residual_sample(
     if previous_velocity is None:
         return False
 
-    acceleration = (velocity - previous_velocity) / dt
+    acceleration_step = dt if acceleration_dt is None else acceleration_dt
+    if acceleration_step <= 0.0:
+        raise ValueError("acceleration_dt must be positive")
+    acceleration = (velocity - previous_velocity) / acceleration_step
     return float(np.linalg.norm(acceleration)) <= max_acceleration
 
 
@@ -121,6 +125,7 @@ def robot_residual_label(
     dt: float,
     k: int,
     residual_model: str,
+    acceleration_dt: Optional[float] = None,
 ) -> np.ndarray:
     _validate_residual_model(residual_model)
     if residual_model == "cv":
@@ -129,10 +134,13 @@ def robot_residual_label(
         raise ValueError(f"{residual_model} residual requires one velocity sample before the prediction start.")
 
     horizon = k * dt
-    acceleration = (v_prev_global - v_before_prev_global) / dt
+    acceleration_step = dt if acceleration_dt is None else acceleration_dt
+    if acceleration_step <= 0.0:
+        raise ValueError("acceleration_dt must be positive")
+    acceleration = (v_prev_global - v_before_prev_global) / acceleration_step
     if residual_model == "ca":
         p_pred = p_prev_global + v_prev_global * horizon + 0.5 * acceleration * horizon**2
-    elif residual_model == "catr":
+    elif residual_model in ("catr", "ctrv"):
         speed = float(np.linalg.norm(v_prev_global))
         prior_speed = float(np.linalg.norm(v_before_prev_global))
         if speed <= 1e-6:
@@ -144,9 +152,9 @@ def robot_residual_label(
                 turn_rate = 0.0
             else:
                 prior_heading = float(np.arctan2(v_before_prev_global[1], v_before_prev_global[0]))
-                turn_rate = float(np.arctan2(np.sin(heading - prior_heading), np.cos(heading - prior_heading)) / dt)
+                turn_rate = float(np.arctan2(np.sin(heading - prior_heading), np.cos(heading - prior_heading)) / acceleration_step)
 
-        longitudinal_acceleration = (speed - prior_speed) / dt
+        longitudinal_acceleration = 0.0 if residual_model == "ctrv" else (speed - prior_speed) / acceleration_step
         if abs(turn_rate) <= 1e-6:
             distance = speed * horizon + 0.5 * longitudinal_acceleration * horizon**2
             p_pred = p_prev_global + distance * np.array([np.cos(heading), np.sin(heading)])
@@ -636,11 +644,11 @@ def load_xml_graphs(
       - optional signed normalization on node features before edge construction
       - optional signed normalization on the 2D label
       - edge features computed from the node features actually fed to the model
-      - robot CV, CA, or CATR residual label using GLOBAL robot state
+      - robot CV, CA, CATR, or CTRV residual label using GLOBAL robot state
       - filter frames by nearest pedestrian distance threshold
       - keep only non-robot nodes within node_inclusion_radius
 
-    CV skips the first k frames; CA and CATR also skip the next frame because
+    CV skips the first k frames; CA, CATR, and CTRV also skip the next frame because
     they need one earlier velocity to estimate acceleration and turn rate. When
     normalization is enabled, stats
     must come from a separate first pass over the same robot-frame features.
@@ -736,7 +744,7 @@ if __name__ == "__main__":
     ap.add_argument("--non_strict_less", dest="strict_less", action="store_false")
     ap.add_argument("--filter_angle",type=float,default=45.0,help="Hide residual labels whose angle to the robot x-axis [1, 0] is within this many degrees of 0 or 180 in robot frame.",)
     ap.add_argument("--residual-model", choices=RESIDUAL_MODELS, default="cv", help="Motion model used to generate residual labels.")
-    ap.add_argument("--max-acceleration", type=float, default=5.0, help="Maximum CA/CATR acceleration (m/s^2) allowed when generating labels.")
+    ap.add_argument("--max-acceleration", type=float, default=5.0, help="Maximum CA/CATR/CTRV acceleration (m/s^2) allowed when generating labels.")
     ap.add_argument("--write_augmented", action="store_true", default=True, help="Also write y-axis mirrored datasets into augmented_out_dir.",)
     ap.add_argument("--no_write_augmented",dest="write_augmented",action="store_false",help="Disable writing mirrored datasets.",)
     ap.add_argument("--normalize_node_features", action="store_true", default=False, help="Run a first pass to compute node feature stats and save datasets with signed, max-abs normalized node and edge features.",)

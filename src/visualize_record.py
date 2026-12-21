@@ -68,11 +68,21 @@ def build_sensor_positions(frames: Sequence[Dict[str, Any]]) -> List[Point3]:
     return sensor_positions
 
 
-def build_offset_positions(frames: Sequence[Dict[str, Any]]) -> List[Tuple[float, float]]:
-    return [
-        (float(frame["offset_position"][0]), float(frame["offset_position"][1]))
-        for frame in frames
-    ]
+def build_offset_positions(
+    frames: Sequence[Dict[str, Any]], scale_factor: float = 1.0
+) -> List[Tuple[float, float]]:
+    offset_positions: List[Tuple[float, float]] = []
+    for frame in frames:
+        sensor_state = frame["sensor_filtered_state"]
+        sensor_x, sensor_y = float(sensor_state[0]), float(sensor_state[1])
+        recorded_offset = frame["offset_position"]
+        offset_positions.append(
+            (
+                sensor_x + scale_factor * (float(recorded_offset[0]) - sensor_x),
+                sensor_y + scale_factor * (float(recorded_offset[1]) - sensor_y),
+            )
+        )
+    return offset_positions
 
 
 def compute_social_force_offset(
@@ -287,6 +297,7 @@ def main() -> None:
     ap.add_argument("--end-frame", type=int, default=None)
     ap.add_argument("--title", type=str, default="Robot origin, GNN prediction, and pedestrian trajectories")
     ap.add_argument("--save-path", type=str, default="visualize_record.png")
+    ap.add_argument("--scale-factor", type=float, default=1.0, help="Scale the recorded offset vector from the original path before EKF filtering.")
     ap.add_argument("--ekf", type=parse_bool_arg, nargs="?", const=True, default=True)
     ap.add_argument("--no-ekf", dest="ekf", action="store_false")
     ap.add_argument("--show-social-force-offset", type=parse_bool_arg, nargs="?", const=True, default=False)
@@ -299,7 +310,7 @@ def main() -> None:
         raise ValueError("No frames selected. Check --start-frame and --end-frame.")
 
     sensor_positions = build_sensor_positions(selected_frames)
-    offset_positions = build_offset_positions(selected_frames)
+    offset_positions = build_offset_positions(selected_frames, args.scale_factor)
     if args.ekf:
         offset_positions = filter_offset_positions(selected_frames, offset_positions)
     social_force_positions = build_social_force_positions(selected_frames) if args.show_social_force_offset else []

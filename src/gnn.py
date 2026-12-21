@@ -196,29 +196,30 @@ class SocialForceGNN(nn.Module):
             nn.Linear(hidden_dim, 2)
         )
 
-    def forward(self, data: Data) -> torch.Tensor:
+    def encode(self, data: Data) -> torch.Tensor:
+        """Return one robot-centered graph embedding per graph."""
         x, edge_index, edge_attr = data.x, data.edge_index, data.edge_attr
         h = self.node_enc(x)
         e = self.edge_enc(edge_attr)
 
         for conv in self.convs:
-            h = h + conv(h, edge_index, e)  # residual connection
-        # for conv in self.convs:
-        #     h = h + conv(h, edge_index, e)
+            h = h + conv(h, edge_index, e)
 
-        # Robot node is node 0 for each graph.
-        # In a batched Data object, nodes are concatenated. We need per-graph robot indices.
-        # robot index for each graph is the first node in that graph.
-        # PyG provides `data.ptr` for batch graphs (start offsets).
         if hasattr(data, "ptr") and data.ptr is not None:
-            robot_indices = data.ptr[:-1]  # [num_graphs]
-            robot_h = h[robot_indices]     # [B,H]
-        else:
-            # single graph
-            robot_h = h[0].unsqueeze(0)
+            return h[data.ptr[:-1]]
+        return h[0].unsqueeze(0)
 
-        y_hat = self.head(robot_h)  # [B,2]
-        return y_hat
+    def forward(self, data: Data) -> torch.Tensor:
+        return self.head(self.encode(data))
+
+
+class SocialNCEOffsetGNN(SocialForceGNN):
+    """SocialForceGNN backbone exposed for joint Social-NCE training.
+
+    At inference this remains a normal graph-to-offset model; contrastive
+    projection heads are training-only and live in train_social_nce.py.
+    """
+
 
 class AttentionSocialForceGNN(nn.Module):
     """
@@ -401,6 +402,7 @@ def build_model(
 ) -> nn.Module:
     model_registry = {
         "SocialForceGNN": SocialForceGNN,
+        "SocialNCEOffsetGNN": SocialNCEOffsetGNN,
         "AttentionSocialForceGNN": AttentionSocialForceGNN,
         "SimpleAttentionSocialForceGNN": SimpleAttentionSocialForceGNN,
         "InteractionPoolNet": InteractionPoolNet,

@@ -48,16 +48,21 @@ def extract_original_path(frames: Sequence[Dict[str, Any]]) -> List[Dict[str, An
     return path
 
 
-def extract_offset_path(frames: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def extract_offset_path(
+    frames: Sequence[Dict[str, Any]], scale_factor: float = 1.0
+) -> List[Dict[str, Any]]:
     path = []
     for frame in frames:
         position = frame["offset_position"]
         sensor_state = frame["sensor_filtered_state"]
+        sensor_x, sensor_y = float(sensor_state[0]), float(sensor_state[1])
+        offset_x = sensor_x + scale_factor * (float(position[0]) - sensor_x)
+        offset_y = sensor_y + scale_factor * (float(position[1]) - sensor_y)
         path.append(
             {
                 "frame_index": int(frame["frame_index"]),
                 "timestamp": float(frame["timestamp"]),
-                "position": (float(position[0]), float(position[1])),
+                "position": (offset_x, offset_y),
                 "velocity": (float(sensor_state[2]), float(sensor_state[3])),
                 "pedestrians": frame.get("pedestrian_tracks", []),
             }
@@ -320,6 +325,7 @@ def write_report(
     frame_count: int,
     collision_radius: float,
     max_sensor_distance: float,
+    scale_factor: float,
     original_metrics: Dict[str, Any],
     offset_metrics: Dict[str, Any],
     social_force_offset_metrics: Dict[str, Any],
@@ -329,6 +335,7 @@ def write_report(
         f"frame_count: {frame_count}",
         f"collision_radius: {collision_radius:.6f}",
         f"max_sensor_distance: {max_sensor_distance:.6f}",
+        f"scale_factor: {scale_factor:.6f}",
         "",
         "[original_path]",
         f"path_length: {format_metric(original_metrics['path_length'])}",
@@ -361,13 +368,14 @@ def main() -> None:
     ap.add_argument("--collision-radius", type=float, default=1.0)
     ap.add_argument("--max-sensor-distance", dest="max_sensor_distance", type=float, default=50.0)
     ap.add_argument("--min-prediction-speed-sfm", type=float, default=0.5)
+    ap.add_argument("--scale-factor", type=float, default=1.0, help="Scale the recorded offset vector from the original path before EKF filtering.")
     ap.add_argument("--ekf", type=parse_bool_arg, nargs="?", const=True, default=True)
     ap.add_argument("--no-ekf", dest="ekf", action="store_false")
     args = ap.parse_args()
 
     frames = load_frames(args.record_path)
     original_path = extract_original_path(frames)
-    offset_path = extract_offset_path(frames)
+    offset_path = extract_offset_path(frames, args.scale_factor)
     if args.ekf:
         offset_path = filter_offset_path(offset_path)
     social_force_offset_path = extract_social_force_offset_path(
@@ -384,6 +392,7 @@ def main() -> None:
         frame_count=len(frames),
         collision_radius=args.collision_radius,
         max_sensor_distance=args.max_sensor_distance,
+        scale_factor=args.scale_factor,
         original_metrics=original_metrics,
         offset_metrics=offset_metrics,
         social_force_offset_metrics=social_force_offset_metrics,

@@ -1,0 +1,29 @@
+{
+  "args": {
+    "npz_dir": "data/data_processed",
+    "augmented_npz_dir": "data/data_augmented",
+    "augmented_train": true,
+    "augmented_val": true,
+    "batch_size": 128,
+    "epochs": 60,
+    "lr": 0.0005,
+    "weight_decay": 0.0005,
+    "hidden_dim": 64,
+    "num_layers": 3,
+    "dropout_p": 0.1,
+    "loss": "huber",
+    "social_nce_weight": 0.2,
+    "temperature": 0.1,
+    "projection_dim": 16,
+    "snce_horizon_frames": 60,
+    "frame_rate": 60.0,
+    "comfort_radius": 1.0,
+    "num_negatives": 32,
+    "event_scale": 5.0,
+    "event_jitter": 0.05,
+    "val_ratio": 0.2,
+    "seed": 42,
+    "save_path": "gnn_model_social_nce.pt"
+  },
+  "best_val_objective": 0.03932661987886106
+}

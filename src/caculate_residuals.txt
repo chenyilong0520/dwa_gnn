@@ -1,0 +1,43 @@
+trajectory: result/rebuttal/no_ped/double.txt
+residual_model: cv
+total_frames: 1841
+k_horizon_frames: 60
+timing_source: timestamp_horizon_from_frame_rate
+frame_rate_hz: 60.000000
+frame_period_s: 0.016666667
+prediction_horizon_s: 1.000000000
+velocity_source: constant_velocity_ekf
+max_timestamp_step_deviation_s: 0.100909233
+min_prediction_speed_mps: 0.500000
+excluded_waypoints: []
+waypoint_exclusion_radius_m: 0.500000
+max_acceleration_mps2: 5.000000
+candidate_frames_after_horizon: 1831
+excluded_low_prediction_speed: 1132
+excluded_waypoint_radius: 0
+excluded_acceleration: 0
+excluded_missing_velocity_history: 0
+
+[all_kept_residuals]
+residual_frames: 699
+residual_value: min=0.000690, max=0.519187, mean=0.128381, std=0.106427, p90=0.281628, p95=0.368566, p99=0.492196
+
+[filter_angle=0_degrees]
+residual_frames: 699
+residual_value: min=0.000690, max=0.519187, mean=0.128381, std=0.106427, p90=0.281628, p95=0.368566, p99=0.492196
+
+[filter_angle=30_degrees]
+residual_frames: 472
+residual_value: min=0.000690, max=0.247878, mean=0.090785, std=0.051349, p90=0.166338, p95=0.181465, p99=0.227774
+
+[filter_angle=45_degrees]
+residual_frames: 411
+residual_value: min=0.000690, max=0.247878, mean=0.096313, std=0.050862, p90=0.167926, p95=0.186199, p99=0.231460
+
+[filter_angle=60_degrees]
+residual_frames: 348
+residual_value: min=0.008827, max=0.247878, mean=0.103111, std=0.050612, p90=0.172454, p95=0.191930, p99=0.237680
+
+[filter_angle=90_degrees]
+residual_frames: 0
+residual_value: min=n/a, max=n/a, mean=n/a, std=n/a, p90=n/a, p95=n/a, p99=n/a
